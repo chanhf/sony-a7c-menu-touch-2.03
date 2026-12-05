@@ -101,6 +101,22 @@ zig objcopy -O binary -j .text v111.o payload/v111.bin
 上机流程见 `tools/flash111.py`：复原四钩 → 清洞穴与便签 → 上传 payload → 写内存 → 回读校验 → 挂钩 → 再回读。
 **`/proc/<pid>/mem` 的写入必须回读验证**。
 
+### 开机自启（最终上机版）
+
+`boot/` 是现在实际装机的那一套，**断电无、开机有**：
+
+| 文件 | 作用 |
+|---|---|
+| `boot/a7c-autoexec.so` | 构造函数桩（45 428 B，md5 `d0e2028982127e958f79531e40e8fc32`） |
+| `boot/build_boot_stub.py` | 桩构建器，输入一份机身自带 `.so` 的副本，输出可被 `ld.so.preload` 加载的桩 |
+| `boot/autoexec.sh` | 单实例锁 `ae.<boot_id>` + 等 `im.elf`（≤90 s）→ 调 deploy |
+| `boot/deploy_touch.sh` | 三级验证 + 挂钩 + 稳定性复查 + 熔断计数 |
+
+装载方法、和上游 look-kit 的四处置偏离、熔断规则、以及“preload 把工具链搞坏时”的裸文件协议自救，
+见 [`docs/boot-autostart.md`](docs/boot-autostart.md)。
+
+冷启动实测：`touch_ok pid=162 up=122`，`touch_fail.n = 0`，钩点与 payload md5 全部回读一致。
+
 ---
 
 ## 五、未移植 / 未验证（说清楚边界）
@@ -115,8 +131,10 @@ zig objcopy -O binary -j .text v111.o payload/v111.bin
 
 ## 六、风险与合规
 
-- RAM 注入，**断电即失效**，没有做开机自启加载。
-- 注入失败的最坏后果是相机死机，需手动断电重启；不会写坏 flash。
+- RAM 注入，**断电即失效**；开机自启靠 `/etc/ld.so.preload` 指向 `/setting/zvc/a7c-autoexec.so`，重启后自动重新注入，断电不留痕迹。
+- 注入失败的最坏后果是相机死机，需手动断电重启；不会写坏 flash。连续 3 次注入失败会写下 `touch_blocked.flag` 永久停手（删文件即恢复），此时菜单回到原厂状态。
+- 开机自启常驻的代价：前 120 秒内每个动态链接进程会多跑一次构造函数（实测无堆积），个别进程 stderr 可能出现 `cannot be preloaded`，均不致命。
+- `/etc/ld.so.preload` 是唯一有“把自己关在门外”风险的一步，恢复方法见 `docs/boot-autostart.md` §五。
 - 本项目**不提供** Sony 固件、不提供任何 Sony 二进制、不绕过任何授权校验；所有地址都是对本机固件的逆向结论，仅用于自己机器的功能定制。
 - 按 MIT 发布，见 `LICENSE` 与 `NOTICE.md`（上游归属）。
 - 自行承担风险。机身保修、地区法规、以及“改了之后算不算原厂”这类问题不在本项目讨论范围。
