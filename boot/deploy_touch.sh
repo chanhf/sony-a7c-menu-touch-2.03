@@ -49,11 +49,26 @@ done
 [ -z "$PID" ] && { log no_im_elf; exit 1; }
 
 [ -f $BIN ] || { log no_payload; exit 1; }
-SZ=$(busybox wc -c < $BIN)
-[ "$SZ" = "$SIZE_GOOD" ] || { log "bad_size $SZ"; exit 1; }
-MD=$(busybox md5sum < $BIN)
-MD=${MD%% *}
-[ "$MD" = "$MD5_GOOD" ] || { log "bad_md5 $MD"; exit 1; }
+# /setting 在构造函数触发时可能还没挂载好，读出来是空的，先等文件真的可读
+k=0
+SZ=
+while [ $k -lt 30 ]; do
+    SZ=$(busybox wc -c < $BIN 2>/dev/null)
+    [ -n "$SZ" ] && [ "$SZ" != "0" ] && break
+    sleep 1
+    k=$((k+1))
+done
+[ "$SZ" = "$SIZE_GOOD" ] || { log "bad_size ${SZ:-none}"; exit 1; }
+k=0
+MD=
+while [ $k -lt 5 ]; do
+    MD=$(busybox md5sum < $BIN 2>/dev/null)
+    MD=${MD%% *}
+    [ "$MD" = "$MD5_GOOD" ] && break
+    sleep 1
+    k=$((k+1))
+done
+[ "$MD" = "$MD5_GOOD" ] || { log "bad_md5 ${MD:-none}"; exit 1; }
 
 # 钩点当前字节只允许两种：原厂 或 我们已注入
 MOK=0
@@ -94,10 +109,18 @@ busybox dd if=/dev/zero of=/proc/$PID/mem bs=1 seek=$SCRATCH count=$SCRATCH_LEN 
 busybox dd if=$BIN of=/proc/$PID/mem bs=1 seek=$CAVE count=$SIZE_GOOD 2>/dev/null
 
 # ---------- L2 ----------
-RB=$(busybox dd if=/proc/$PID/mem bs=1 skip=$CAVE count=$SIZE_GOOD 2>/dev/null | busybox md5sum)
-RB=${RB%% *}
+k=0
+RB=
+while [ $k -lt 3 ]; do
+    RB=$(busybox dd if=/proc/$PID/mem bs=1 skip=$CAVE count=$SIZE_GOOD 2>/dev/null | busybox md5sum)
+    RB=${RB%% *}
+    [ "$RB" = "$MD5_GOOD" ] && break
+    sleep 1
+    busybox dd if=$BIN of=/proc/$PID/mem bs=1 seek=$CAVE count=$SIZE_GOOD 2>/dev/null
+    k=$((k+1))
+done
 if [ "$RB" != "$MD5_GOOD" ]; then
-    log "readback_fail $RB"
+    log "readback_fail ${RB:-none}"
     rm -f $FLAG
     exit 1
 fi
