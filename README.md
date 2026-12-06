@@ -117,6 +117,16 @@ zig objcopy -O binary -j .text v111.o payload/v111.bin
 
 冷启动实测：`touch_ok pid=162 up=122`，`touch_fail.n = 0`，钩点与 payload md5 全部回读一致。
 
+`deploy_touch.sh` 有一次开机没注入，日志留了空的 `bad_md5`：构造函数触发早于 `/setting` 挂载就绪，
+`busybox md5sum < $BIN` 读到空输入直接退出。现已改成先 `wc -c` 轮询文件可读（≤30 s）、md5 再重试 5 次、
+L2 回读加 3 次重试；上机 md5 `a895241963ed3c848d74ad897c6b313a`。
+
+### 载荷放内存卡？
+
+相机自己的 Linux 读不到卡（`/dev/mmca` 直接 `EIO`，`mount` 被服务端拒绝，rootfs 只读，内核无 exfat），
+所以走 **PC 读卡 → `upload-file` → `dd` 进 RAM**：`python tools/sd_push.py <carddir> <session-dir>`。
+改卡上的 `touch_v111.bin` 即改功能，不碰固件。细节与踩坑见 [`docs/sd-source.md`](docs/sd-source.md)。
+
 ---
 
 ## 五、未移植 / 未验证（说清楚边界）
